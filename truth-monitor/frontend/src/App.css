@@ -138,21 +138,15 @@
   }
 }
 
-.dashboard {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 20px;
-  margin-bottom: 20px;
-}
-
-.chart-container, .rankings-container {
+.rankings-container-full {
   background: white;
   padding: 30px;
   border-radius: 10px;
   box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  margin-bottom: 20px;
 }
 
-.chart-container h2, .rankings-container h2 {
+.rankings-container-full h2 {
   margin-bottom: 20px;
   color: #333;
 }
@@ -242,6 +236,18 @@
   padding: 20px;
   border-left: 4px solid #667eea;
   transition: transform 0.2s, box-shadow 0.2s;
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .article-card:hover {
@@ -303,17 +309,23 @@
 
 .article-justification {
   font-size: 0.85rem;
-  color: #888;
-  font-style: italic;
+  color: #555;
   padding-top: 10px;
   border-top: 1px solid #e0e0e0;
+  line-height: 1.5;
+  background: #f9f9f9;
+  padding: 12px;
+  border-radius: 5px;
+  margin-top: 10px;
+}
+
+.article-justification strong {
+  color: #667eea;
+  display: block;
+  margin-bottom: 5px;
 }
 
 @media (max-width: 768px) {
-  .dashboard {
-    grid-template-columns: 1fr;
-  }
-  
   .header h1 {
     font-size: 2rem;
   }

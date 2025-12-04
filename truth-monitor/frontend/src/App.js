@@ -67,36 +67,72 @@ function App() {
 
   const triggerAnalysis = async () => {
     setAnalyzing(true);
-    setAnalysisProgress({ current: 0, total: 0, status: 'Starting analysis...' });
+    setAnalysisProgress({ current: 0, total: 6, status: 'Starting analysis...' });
+    
+    // Clear previous articles from UI immediately
+    window.dispatchEvent(new CustomEvent('clearArticles'));
     
     try {
-      const response = await axios.post(`${API_BASE}/analyze`, {
-        provider: selectedProvider
+      const response = await fetch(`${API_BASE}/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ provider: selectedProvider })
       });
-      
-      // Simulate progress updates (since we don't have real-time updates yet)
-      const results = response.data.results || [];
-      for (let i = 0; i < results.length; i++) {
-        setAnalysisProgress({
-          current: i + 1,
-          total: results.length,
-          status: `Analyzed ${results[i].media_source}`
-        });
-        await new Promise(resolve => setTimeout(resolve, 100));
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value);
+        const lines = chunk.split('\n');
+
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const data = JSON.parse(line.substring(6));
+
+            if (data.progress) {
+              setAnalysisProgress({
+                current: data.progress.current + 1,
+                total: data.progress.total,
+                status: data.progress.status
+              });
+            } else if (data.article) {
+              // Dispatch event to add article to the list immediately
+              window.dispatchEvent(new CustomEvent('newArticle', { detail: data.article }));
+            } else if (data.complete) {
+              // Fetch updated data
+              await fetchData();
+              window.dispatchEvent(new CustomEvent('refreshArticles'));
+
+              setAnalysisProgress({
+                current: data.complete.results.length,
+                total: data.complete.results.length,
+                status: 'Complete!'
+              });
+
+              setTimeout(() => {
+                setAnalyzing(false);
+                setAnalysisProgress({ current: 0, total: 0, status: '' });
+              }, 1500);
+            } else if (data.error) {
+              alert('Analysis failed: ' + data.error);
+              setAnalyzing(false);
+              setAnalysisProgress({ current: 0, total: 0, status: 'Failed' });
+            }
+          }
+        }
       }
-      
-      await fetchData();
-      setAnalysisProgress({ current: 0, total: 0, status: 'Complete!' });
     } catch (error) {
       console.error('Error triggering analysis:', error);
       alert('Analysis failed. Check console for details.');
+      setAnalyzing(false);
       setAnalysisProgress({ current: 0, total: 0, status: 'Failed' });
     }
-    
-    setTimeout(() => {
-      setAnalyzing(false);
-      setAnalysisProgress({ current: 0, total: 0, status: '' });
-    }, 1000);
   };
 
   const getScoreClass = (score) => {
@@ -200,41 +236,30 @@ function App() {
           </div>
         )}
 
-        <div className="dashboard">
-          <div className="chart-container">
-            <h2>Trustworthiness Trends</h2>
-            {Object.keys(scores).length > 0 ? (
-              <Line data={chartData} options={chartOptions} />
-            ) : (
-              <p>No data available. Click "Run Analysis" to start.</p>
-            )}
-          </div>
-
-          <div className="rankings-container">
-            <h2>Rankings ({days}-Day Average)</h2>
-            {rankings.length > 0 ? (
-              rankings.map((rank, index) => (
-                <div 
-                  key={rank.media_source} 
-                  className={`ranking-item rank-${index + 1}`}
-                >
-                  <div>
-                    <div style={{ fontWeight: 'bold' }}>
-                      #{index + 1} {rank.media_source}
-                    </div>
-                    <div style={{ fontSize: '0.9rem', color: '#666' }}>
-                      {rank.data_points} data points
-                    </div>
+        <div className="rankings-container-full">
+          <h2>Rankings ({days}-Day Average)</h2>
+          {rankings.length > 0 ? (
+            rankings.map((rank, index) => (
+              <div 
+                key={rank.media_source} 
+                className={`ranking-item rank-${index + 1}`}
+              >
+                <div>
+                  <div style={{ fontWeight: 'bold' }}>
+                    #{index + 1} {rank.media_source}
                   </div>
-                  <div className={`score ${getScoreClass(rank.average_score)}`}>
-                    {rank.average_score}
+                  <div style={{ fontSize: '0.9rem', color: '#666' }}>
+                    {rank.data_points} data points
                   </div>
                 </div>
-              ))
-            ) : (
-              <p>No rankings available yet.</p>
-            )}
-          </div>
+                <div className={`score ${getScoreClass(rank.average_score)}`}>
+                  {rank.average_score}
+                </div>
+              </div>
+            ))
+          ) : (
+            <p>No rankings available yet.</p>
+          )}
         </div>
 
         <ArticlesList />
@@ -245,10 +270,41 @@ function App() {
 
 function ArticlesList() {
   const [articles, setArticles] = React.useState({});
-  const [loading, setLoading] = React.useState(true);
+  const [loading, setLoading] = React.useState(false);
 
   React.useEffect(() => {
-    fetchArticles();
+    // Listen for clear, refresh, and new article events
+    const handleClear = () => {
+      setArticles({});
+      setLoading(true);
+    };
+    
+    const handleRefresh = () => {
+      fetchArticles();
+    };
+
+    const handleNewArticle = (event) => {
+      const article = event.detail;
+      setArticles(prev => {
+        const updated = { ...prev };
+        if (!updated[article.media_source]) {
+          updated[article.media_source] = [];
+        }
+        updated[article.media_source].push(article);
+        return updated;
+      });
+      setLoading(false);
+    };
+
+    window.addEventListener('clearArticles', handleClear);
+    window.addEventListener('refreshArticles', handleRefresh);
+    window.addEventListener('newArticle', handleNewArticle);
+
+    return () => {
+      window.removeEventListener('clearArticles', handleClear);
+      window.removeEventListener('refreshArticles', handleRefresh);
+      window.removeEventListener('newArticle', handleNewArticle);
+    };
   }, []);
 
   const fetchArticles = async () => {
@@ -269,14 +325,19 @@ function ArticlesList() {
   };
 
   if (loading) {
-    return <div className="articles-section"><p>Loading articles...</p></div>;
+    return (
+      <div className="articles-section">
+        <h2>📄 Analyzed Articles</h2>
+        <p>Analyzing articles, please wait...</p>
+      </div>
+    );
   }
 
   if (Object.keys(articles).length === 0) {
     return (
       <div className="articles-section">
         <h2>📄 Analyzed Articles</h2>
-        <p>No articles available. Run an analysis to see results.</p>
+        <p>No articles available. Click "Run Analysis" to start analyzing news articles.</p>
       </div>
     );
   }
@@ -297,7 +358,7 @@ function ArticlesList() {
                   </div>
                 </div>
                 <p className="article-preview">
-                  {article.preview_text || article.justification}
+                  {article.preview_text}
                 </p>
                 <div className="article-footer">
                   <a 
@@ -308,9 +369,9 @@ function ArticlesList() {
                   >
                     Read Original Article →
                   </a>
-                  <span className="article-justification">
-                    {article.justification}
-                  </span>
+                  <div className="article-justification">
+                    <strong>AI Analysis:</strong> {article.justification}
+                  </div>
                 </div>
               </div>
             ))}

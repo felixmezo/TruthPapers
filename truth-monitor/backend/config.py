@@ -52,4 +52,4 @@ MEDIA_SOURCES = [
 ]
 
 # Number of top articles to analyze per source
-ARTICLES_PER_SOURCE = 5
+ARTICLES_PER_SOURCE = 30

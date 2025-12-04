@@ -55,8 +55,105 @@ def get_latest_articles():
 @app.route('/api/analyze', methods=['POST'])
 def analyze_media():
     """
-    Trigger analysis for all media sources.
-    This would typically run as a daily cron job.
+    Trigger analysis for all media sources with progress updates.
+    """
+    from flask import Response, stream_with_context
+    import json
+    
+    def generate():
+        date = datetime.now().strftime('%Y-%m-%d')
+        
+        # Get provider from request body or use default
+        data = request.get_json() or {}
+        provider = data.get('provider', DEFAULT_MODEL_PROVIDER)
+        
+        available_providers = llm_providers.get_available_providers()
+        if provider not in available_providers:
+            yield f"data: {json.dumps({'error': f'Invalid provider. Choose from: {', '.join(available_providers)}'})}\n\n"
+            return
+        
+        results = []
+        total_sources = len(MEDIA_SOURCES)
+        
+        for index, media_config in enumerate(MEDIA_SOURCES):
+            media_name = media_config['name']
+            
+            # Send progress update - scraping
+            yield f"data: {json.dumps({'progress': {'current': index, 'total': total_sources, 'status': f'Scraping {media_name}...', 'media': media_name}})}\n\n"
+            
+            # Get articles from real websites
+            articles = scraper.scrape_articles(media_config, ARTICLES_PER_SOURCE)
+            
+            # Fallback to mock data if scraping fails
+            if not articles:
+                print(f"No articles scraped from {media_name}, using mock data as fallback")
+                articles = scraper.get_mock_articles(media_name, ARTICLES_PER_SOURCE)
+            
+            if not articles:
+                print(f"No articles available for {media_name}, skipping")
+                continue
+            
+            # Send progress update - analyzing
+            yield f"data: {json.dumps({'progress': {'current': index, 'total': total_sources, 'status': f'Analyzing {len(articles)} articles from {media_name}...', 'media': media_name}})}\n\n"
+            
+            # Score each article with specified provider
+            article_scores = []
+            for article_idx, article in enumerate(articles):
+                # Send progress for individual articles
+                yield f"data: {json.dumps({'progress': {'current': index, 'total': total_sources, 'status': f'Analyzing {media_name}: {article_idx + 1}/{len(articles)} articles', 'media': media_name}})}\n\n"
+                
+                score_result = gemini_scorer.score_article(
+                    article['text'],
+                    media_name,
+                    date,
+                    provider=provider
+                )
+                
+                # Save individual article score with preview
+                preview_text = article['text'][:300] + '...' if len(article['text']) > 300 else article['text']
+                database.save_article_score(
+                    date,
+                    media_name,
+                    article['title'],
+                    article['url'],
+                    score_result['score'],
+                    score_result['justification'],
+                    preview_text
+                )
+                
+                article_scores.append(score_result)
+                
+                # Send the scored article immediately
+                yield f"data: {json.dumps({'article': {'media_source': media_name, 'article_title': article['title'], 'article_url': article['url'], 'accuracy_score': score_result['score'], 'justification': score_result['justification'], 'preview_text': preview_text, 'date': date}})}\n\n"
+            
+            # Calculate and save daily score
+            daily_score, justification = llm_providers.calculate_daily_score(article_scores)
+            database.save_daily_score(
+                date,
+                media_name,
+                daily_score,
+                len(articles),
+                justification
+            )
+            
+            results.append({
+                'media_source': media_name,
+                'daily_score': daily_score,
+                'articles_analyzed': len(articles)
+            })
+            
+            # Send completion for this source
+            yield f"data: {json.dumps({'progress': {'current': index + 1, 'total': total_sources, 'status': f'Completed {media_name}', 'media': media_name}})}\n\n"
+        
+        # Send final result
+        yield f"data: {json.dumps({'complete': {'status': 'success', 'date': date, 'provider': provider, 'results': results}})}\n\n"
+    
+    return Response(stream_with_context(generate()), mimetype='text/event-stream')
+
+@app.route('/api/analyze-simple', methods=['POST'])
+def analyze_media_simple():
+    """
+    Simple non-streaming analysis endpoint (fallback).
     """
     date = datetime.now().strftime('%Y-%m-%d')
     

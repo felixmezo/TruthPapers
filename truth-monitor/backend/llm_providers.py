@@ -207,36 +207,53 @@ def score_article(article_text: str, media_source: str, date: str, provider_name
     if provider_name is None:
         provider_name = DEFAULT_MODEL_PROVIDER
     
-    prompt = f"""Analyze the following news article from {media_source} published on {date}.
+    prompt = f"""You are a professional fact-checker analyzing news articles for accuracy and trustworthiness.
 
-Article Text:
-{article_text[:3000]}
+ARTICLE TO ANALYZE:
+Source: {media_source}
+Date: {date}
+Content: {article_text[:3000]}
 
-Perform the following tasks:
+YOUR TASK:
+Analyze this article's factual accuracy using a systematic approach.
 
-Task A: Fact Extraction
-Extract the top 3-5 verifiable factual claims from the article (e.g., specific numbers, quotes, event descriptions).
+STEP 1 - FACT EXTRACTION:
+Identify 3-5 specific, verifiable factual claims from the article. Focus on:
+- Numerical data (statistics, dates, quantities)
+- Direct quotes from named sources
+- Specific events or actions described
+- Claims about cause and effect
 
-Task B: Verification & Scoring
-For each claim, assess its veracity based on your knowledge. Assign a score from 0 to 100:
-- 100: Claim appears fully accurate and verifiable
-- 50: Claim is unverifiable, speculative, or ambiguous
-- 0: Claim appears false or misleading
+STEP 2 - CLAIM VERIFICATION:
+For each claim, evaluate its accuracy based on your knowledge:
+- Score 90-100: Claim is accurate, well-documented, and verifiable by reliable sources
+- Score 70-89: Claim is mostly accurate but may lack complete context or have minor imprecisions
+- Score 40-69: Claim is partially accurate, speculative, or lacks sufficient evidence
+- Score 20-39: Claim contains significant inaccuracies or misleading information
+- Score 0-19: Claim is demonstrably false or highly misleading
 
-Task C: Overall Article Score & Justification
-Calculate a final Accuracy Score (0-100) as the average of the claim scores.
-Provide a brief one-sentence justification noting any significant issues.
+STEP 3 - OVERALL ASSESSMENT:
+Calculate the final Accuracy Score as the average of all claim scores.
+Provide a clear, detailed justification that explains:
+- Which claims were most/least accurate
+- Any patterns of bias or misleading framing
+- The overall reliability of the article
+- Specific concerns about factual accuracy
 
-Respond in JSON format:
+RESPONSE FORMAT (JSON):
 {{
   "claims": [
-    {{"claim": "...", "score": 85, "reasoning": "..."}},
-    ...
+    {{
+      "claim": "Specific factual claim from article",
+      "score": 85,
+      "reasoning": "Detailed explanation of why this score was assigned, referencing known facts"
+    }}
   ],
   "overall_score": 82,
-  "justification": "..."
+  "justification": "Comprehensive 2-3 sentence explanation of the overall score, highlighting key accuracy issues or strengths"
 }}
-"""
+
+Be thorough, objective, and specific in your analysis."""
     
     try:
         provider = get_llm_provider(provider_name)
