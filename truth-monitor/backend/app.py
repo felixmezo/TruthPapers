@@ -66,6 +66,7 @@ def analyze_media():
         # Get provider from request body or use default
         data = request.get_json() or {}
         provider = data.get('provider', DEFAULT_MODEL_PROVIDER)
+        openrouter_model = data.get('openrouter_model', None)
         
         available_providers = llm_providers.get_available_providers()
         if provider not in available_providers:
@@ -102,11 +103,12 @@ def analyze_media():
                 # Send progress for individual articles
                 yield f"data: {json.dumps({'progress': {'current': index, 'total': total_sources, 'status': f'Analyzing {media_name}: {article_idx + 1}/{len(articles)} articles', 'media': media_name}})}\n\n"
                 
-                score_result = gemini_scorer.score_article(
+                score_result = llm_providers.score_article(
                     article['text'],
                     media_name,
                     date,
-                    provider=provider
+                    provider_name=provider,
+                    openrouter_model=openrouter_model
                 )
                 
                 # Save individual article score with preview
@@ -238,6 +240,15 @@ def get_providers():
     return jsonify({
         'providers': llm_providers.get_available_providers(),
         'default': DEFAULT_MODEL_PROVIDER
+    })
+
+@app.route('/api/openrouter-models', methods=['GET'])
+def get_openrouter_models():
+    """Get list of FREE OpenRouter models (fetched at runtime)."""
+    models = llm_providers.get_openrouter_free_models()
+    return jsonify({
+        'models': models,
+        'count': len(models)
     })
 
 @app.route('/api/rankings', methods=['GET'])

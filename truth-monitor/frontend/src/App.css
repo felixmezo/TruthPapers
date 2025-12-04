@@ -59,6 +59,52 @@
   background: white;
 }
 
+.openrouter-controls {
+  flex-wrap: wrap;
+}
+
+.model-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.model-search-input {
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  border: 2px solid #667eea;
+  border-radius: 5px;
+  width: 250px;
+}
+
+.model-search-input:focus {
+  outline: none;
+  border-color: #5568d3;
+  box-shadow: 0 0 5px rgba(102, 126, 234, 0.3);
+}
+
+.openrouter-model-select {
+  min-width: 250px;
+}
+
+.loading-models {
+  color: #667eea;
+  font-style: italic;
+  padding: 10px;
+}
+
+.refresh-btn {
+  padding: 8px 12px !important;
+  min-width: auto !important;
+  font-size: 1.1rem !important;
+  align-self: flex-start;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  transform: rotate(180deg);
+  transition: transform 0.3s;
+}
+
 .controls button {
   background: #667eea;
   color: white;

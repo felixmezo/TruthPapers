@@ -32,8 +32,12 @@ function App() {
   const [days, setDays] = useState(30);
   const [analyzing, setAnalyzing] = useState(false);
   const [providers, setProviders] = useState([]);
-  const [selectedProvider, setSelectedProvider] = useState('gemini');
+  const [selectedProvider, setSelectedProvider] = useState('openrouter');
   const [analysisProgress, setAnalysisProgress] = useState({ current: 0, total: 0, status: '' });
+  const [openRouterModels, setOpenRouterModels] = useState([]);
+  const [selectedOpenRouterModel, setSelectedOpenRouterModel] = useState('');
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelSearchQuery, setModelSearchQuery] = useState('');
 
   useEffect(() => {
     fetchData();
@@ -49,6 +53,32 @@ function App() {
       console.error('Error fetching providers:', error);
     }
   };
+
+  const fetchOpenRouterModels = async () => {
+    setLoadingModels(true);
+    try {
+      const res = await axios.get(`${API_BASE}/openrouter-models`);
+      setOpenRouterModels(res.data.models || []);
+      if (res.data.models && res.data.models.length > 0) {
+        setSelectedOpenRouterModel(res.data.models[0].id);
+      }
+    } catch (error) {
+      console.error('Error fetching OpenRouter models:', error);
+    }
+    setLoadingModels(false);
+  };
+
+  // Fetch OpenRouter models when provider changes to openrouter
+  useEffect(() => {
+    if (selectedProvider === 'openrouter' && openRouterModels.length === 0) {
+      fetchOpenRouterModels();
+    }
+  }, [selectedProvider]);
+
+  // Fetch OpenRouter models on initial load since it's the default
+  useEffect(() => {
+    fetchOpenRouterModels();
+  }, []);
 
   const fetchData = async () => {
     setLoading(true);
@@ -78,7 +108,10 @@ function App() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ provider: selectedProvider })
+        body: JSON.stringify({ 
+          provider: selectedProvider,
+          openrouter_model: selectedProvider === 'openrouter' ? selectedOpenRouterModel : null
+        })
       });
 
       const reader = response.body.getReader();
@@ -201,7 +234,7 @@ function App() {
             </select>
           </div>
           <div className="control-group">
-            <label>AI Model: </label>
+            <label>AI Provider: </label>
             <select value={selectedProvider} onChange={(e) => setSelectedProvider(e.target.value)}>
               {providers.map(p => (
                 <option key={p} value={p}>
@@ -210,6 +243,53 @@ function App() {
               ))}
             </select>
           </div>
+          {selectedProvider === 'openrouter' && (
+            <div className="control-group openrouter-controls">
+              <label>Free Model: </label>
+              {loadingModels ? (
+                <span className="loading-models">Loading free models...</span>
+              ) : (
+                <div className="model-selector">
+                  <input
+                    type="text"
+                    placeholder="Search models..."
+                    value={modelSearchQuery}
+                    onChange={(e) => setModelSearchQuery(e.target.value)}
+                    className="model-search-input"
+                  />
+                  <select 
+                    value={selectedOpenRouterModel} 
+                    onChange={(e) => setSelectedOpenRouterModel(e.target.value)}
+                    className="openrouter-model-select"
+                    disabled={openRouterModels.length === 0}
+                  >
+                    {openRouterModels.length === 0 ? (
+                      <option value="">No free models available</option>
+                    ) : (
+                      openRouterModels
+                        .filter(model => 
+                          model.name.toLowerCase().includes(modelSearchQuery.toLowerCase()) ||
+                          model.id.toLowerCase().includes(modelSearchQuery.toLowerCase())
+                        )
+                        .map(model => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))
+                    )}
+                  </select>
+                </div>
+              )}
+              <button 
+                onClick={fetchOpenRouterModels} 
+                className="refresh-btn"
+                disabled={loadingModels}
+                title="Refresh models list"
+              >
+                🔄
+              </button>
+            </div>
+          )}
           <button onClick={triggerAnalysis} disabled={analyzing}>
             {analyzing ? 'Analyzing...' : 'Run Analysis'}
           </button>
@@ -290,7 +370,13 @@ function ArticlesList() {
         if (!updated[article.media_source]) {
           updated[article.media_source] = [];
         }
-        updated[article.media_source].push(article);
+        // Check for duplicates by URL to avoid adding the same article twice
+        const exists = updated[article.media_source].some(
+          a => a.article_url === article.article_url
+        );
+        if (!exists) {
+          updated[article.media_source] = [...updated[article.media_source], article];
+        }
         return updated;
       });
       setLoading(false);

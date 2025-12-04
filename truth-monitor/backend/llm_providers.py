@@ -14,7 +14,8 @@ from config import (
     GROK_API_KEY,
     AWS_ACCESS_KEY_ID,
     AWS_SECRET_ACCESS_KEY,
-    AWS_REGION
+    AWS_REGION,
+    OPENROUTER_API_KEY
 )
 
 # Lazy imports to avoid errors if packages aren't installed
@@ -158,26 +159,158 @@ class NovaProvider(LLMProvider):
         return response_body['output']['message']['content'][0]['text']
 
 
+class OpenRouterProvider(LLMProvider):
+    """OpenRouter provider - FREE models only."""
+    
+    # Default free model (using a reliable one)
+    DEFAULT_MODEL = 'nousresearch/hermes-3-llama-3.1-405b:free'
+    
+    def __init__(self, model_id=None):
+        import requests
+        if not OPENROUTER_API_KEY:
+            raise ValueError("OPENROUTER_API_KEY not set in environment")
+        self.api_key = OPENROUTER_API_KEY
+        self.model = model_id if model_id else self.DEFAULT_MODEL
+        self.requests = requests
+    
+    def generate(self, prompt: str) -> str:
+        headers = {
+            'Authorization': f'Bearer {self.api_key}',
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'http://localhost:3000',
+            'X-Title': 'Truth Monitor'
+        }
+        
+        data = {
+            'model': self.model,
+            'messages': [
+                {
+                    'role': 'user',
+                    'content': prompt
+                }
+            ],
+            'temperature': 0.3,
+            'max_tokens': 2048
+        }
+        
+        print(f"OpenRouter: Using model {self.model}")
+        
+        response = self.requests.post(
+            'https://openrouter.ai/api/v1/chat/completions',
+            headers=headers,
+            json=data,
+            timeout=120
+        )
+        
+        if response.status_code != 200:
+            try:
+                error_data = response.json()
+                error_msg = error_data.get('error', {}).get('message', str(error_data))
+            except:
+                error_msg = response.text
+            print(f"OpenRouter error response: {error_msg}")
+            raise Exception(f"OpenRouter API error ({response.status_code}): {error_msg}")
+        
+        result = response.json()
+        
+        if 'choices' not in result or len(result['choices']) == 0:
+            raise Exception(f"OpenRouter returned no choices: {result}")
+        
+        return result['choices'][0]['message']['content']
+
+
 PROVIDERS = {
     'gemini': GeminiProvider,
     'openai': OpenAIProvider,
     'anthropic': AnthropicProvider,
     'grok': GrokProvider,
-    'nova': NovaProvider
+    'nova': NovaProvider,
+    'openrouter': OpenRouterProvider
 }
 
 def get_available_providers():
     """Return list of available provider names."""
     return list(PROVIDERS.keys())
 
-def get_llm_provider(provider_name: str = None) -> LLMProvider:
+def get_openrouter_free_models():
+    """Fetch the list of FREE models from OpenRouter API at runtime."""
+    import requests
+    
+    try:
+        # Fetch all models from OpenRouter
+        response = requests.get(
+            'https://openrouter.ai/api/v1/models',
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            print(f"Failed to fetch OpenRouter models: {response.status_code}")
+            return _get_fallback_free_models()
+        
+        data = response.json()
+        models = data.get('data', [])
+        
+        # Filter only FREE models (pricing is 0 for both prompt and completion)
+        free_models = []
+        for model in models:
+            pricing = model.get('pricing', {})
+            prompt_price = float(pricing.get('prompt', '1') or '1')
+            completion_price = float(pricing.get('completion', '1') or '1')
+            
+            # Check if model is free (both prices are 0)
+            if prompt_price == 0 and completion_price == 0:
+                model_id = model.get('id', '')
+                model_name = model.get('name', model_id)
+                
+                # Skip models that are not suitable for text generation
+                if any(skip in model_id.lower() for skip in ['vision', 'image', 'audio', 'video', 'embedding']):
+                    continue
+                
+                free_models.append({
+                    'id': model_id,
+                    'name': model_name,
+                    'context_length': model.get('context_length', 0)
+                })
+        
+        # Sort by context length (larger = better) and name
+        free_models.sort(key=lambda x: (-x.get('context_length', 0), x['name']))
+        
+        print(f"Found {len(free_models)} free models on OpenRouter")
+        
+        if not free_models:
+            return _get_fallback_free_models()
+        
+        return free_models
+        
+    except Exception as e:
+        print(f"Error fetching OpenRouter models: {e}")
+        return _get_fallback_free_models()
+
+
+def _get_fallback_free_models():
+    """Fallback list of free models if API fetch fails."""
+    return [
+        {'id': 'meta-llama/llama-3.2-3b-instruct:free', 'name': 'Llama 3.2 3B (Meta)'},
+        {'id': 'google/gemma-2-9b-it:free', 'name': 'Gemma 2 9B (Google)'},
+        {'id': 'mistralai/mistral-7b-instruct:free', 'name': 'Mistral 7B'},
+    ]
+
+def get_llm_provider(provider_name: str = None, openrouter_model: str = None) -> LLMProvider:
     """Factory function to get an LLM provider."""
     if provider_name is None:
         provider_name = DEFAULT_MODEL_PROVIDER
     
     provider_name = provider_name.lower()
     
-    # Check cache first
+    # For OpenRouter, create a new instance with the specified model (don't cache)
+    if provider_name == 'openrouter':
+        provider_class = PROVIDERS.get(provider_name)
+        try:
+            return provider_class(model_id=openrouter_model)
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize {provider_name} provider: {str(e)}")
+    
+    # Check cache first for other providers
     if provider_name in _providers_cache:
         return _providers_cache[provider_name]
     
@@ -193,7 +326,7 @@ def get_llm_provider(provider_name: str = None) -> LLMProvider:
         raise RuntimeError(f"Failed to initialize {provider_name} provider: {str(e)}")
 
 
-def score_article(article_text: str, media_source: str, date: str, provider_name: str = None) -> dict:
+def score_article(article_text: str, media_source: str, date: str, provider_name: str = None, openrouter_model: str = None) -> dict:
     """
     Use an LLM to analyze and score an article's accuracy.
     Returns a dict with score (0-100) and justification.
@@ -256,7 +389,7 @@ RESPONSE FORMAT (JSON):
 Be thorough, objective, and specific in your analysis."""
     
     try:
-        provider = get_llm_provider(provider_name)
+        provider = get_llm_provider(provider_name, openrouter_model=openrouter_model)
         response_text = provider.generate(prompt)
         result = provider.extract_json(response_text)
         
