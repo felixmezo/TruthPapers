@@ -29,6 +29,7 @@ cd backend
 pip install -r requirements.txt
 ```
 
+
 ### 2. Configure Environment Variables
 
 Copy the example environment file and add your API keys:
